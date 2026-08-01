@@ -1,0 +1,367 @@
+# Agentic Rubik's Cube Solver
+
+**An AI agent that solves a Rubik's cube by orchestrating three from-scratch solving algorithms — not by asking an LLM to solve it directly.**
+
+A small router LLM (or a rule-based fallback when none is configured) decides *which* solving subagent to dispatch to; the subagents themselves are deterministic search/algorithm code. The cube renders and animates live in 3D as the agent works.
+
+**Author:** _[Your Name]_ — _[Your Designation]_
+
+---
+
+## Table of contents
+
+- [Motivation & design philosophy](#motivation--design-philosophy)
+- [System architecture](#system-architecture)
+- [The cube engine](#the-cube-engine)
+- [The three solving subagents](#the-three-solving-subagents)
+- [Tool layer](#tool-layer)
+- [The orchestrator agent](#the-orchestrator-agent)
+- [Request flow, end to end](#request-flow-end-to-end)
+- [API reference](#api-reference)
+- [Frontend: 3D rendering & animation sync](#frontend-3d-rendering--animation-sync)
+- [Project structure](#project-structure)
+- [Design decisions & honest tradeoffs](#design-decisions--honest-tradeoffs)
+- [Tech stack](#tech-stack)
+- [Possible next steps](#possible-next-steps)
+
+---
+
+## Motivation & design philosophy
+
+Most "AI solves a Rubik's cube" demos either (a) hard-code a solver and bolt an LLM chat wrapper on top for narration, or (b) ask an LLM to output moves directly, which produces unreliable, often-wrong solutions since move sequences require exact combinatorial correctness that language models aren't well suited to.
+
+This project takes a third path, deliberately:
+
+> **The LLM is a router, never a solver.** It only ever decides *which* deterministic subagent to call and narrates what happened. All actual cube-solving is exact, verified, deterministic code.
+
+This keeps the system fast, always-correct, and honest about what "AI" is doing versus what's classical search/algorithms — while still being a genuine multi-agent system: a main orchestrator deciding when to dispatch to which specialist subagent, each of which independently combines a set of shared tools.
+
+```mermaid
+flowchart LR
+    A["Small router LLM\n(or rule-based fallback)"] -->|picks one| B{Which subagent?}
+    B --> C[Kociemba\ntwo-phase]
+    B --> D[Layer-by-layer\nbeginner method]
+    B --> E[CFOP-lite]
+    C & D & E --> F["Deterministic search /\ncoordinate math\n(never an LLM)"]
+    F --> G[Verified move sequence]
+```
+
+---
+
+## System architecture
+
+```mermaid
+flowchart TB
+    UI["3D UI (React + Three.js)\nscramble · manual turns · solve · live playback"]
+    API["FastAPI server\n(backend/api/server.py)"]
+    ORCH["Orchestrator agent\n(backend/agent/orchestrator.py)"]
+    LLM["Router LLM client\n(Ollama-compatible, optional)"]
+    TOOLS["Tool layer\n(backend/tools.py)\n11 stateless tools"]
+    KOC["Kociemba two-phase\nsolver"]
+    LBL["Layer-by-layer\nsolver"]
+    CFOP["CFOP-lite\nsolver"]
+    ENGINE["Cube engine\n(backend/cube/)\nfacelet + cubie models, validator, scrambler"]
+
+    UI <--> API
+    API --> ORCH
+    ORCH -.optional decision.-> LLM
+    ORCH --> TOOLS
+    TOOLS --> KOC
+    TOOLS --> LBL
+    TOOLS --> CFOP
+    KOC --> ENGINE
+    LBL --> ENGINE
+    CFOP --> ENGINE
+    LBL -.finishes via.-> KOC
+    CFOP -.finishes via.-> KOC
+```
+
+Note the two dotted "finishes via" edges — an honest architectural detail explained in [Design decisions](#design-decisions--honest-tradeoffs): the beginner-method and CFOP-lite subagents each do genuine custom search for their signature stages, then hand the remainder off to the two-phase solver rather than using a slow/unreliable custom search for stages that don't add much pedagogical value.
+
+---
+
+## The cube engine
+
+`backend/cube/` is the foundation everything else builds on, and the part most worth trusting completely — so it's built to be self-verifying rather than relying on memorized cube-notation constants (a classic source of subtle bugs).
+
+```mermaid
+flowchart LR
+    subgraph "cube/facelet.py"
+        P["20 physical pieces\nat 3D grid positions\n{-1,0,1}^3"]
+        M["Move = real 3D\nrotation matrix\napplied to a layer"]
+        FS["54-char facelet string\n(U R F D L B, 9 each)"]
+        P --> M --> FS
+    end
+    subgraph "cube/cubie.py"
+        CC["CubieCube\ncorner/edge permutation\n+ orientation"]
+    end
+    FS -->|derived, not hand-typed| CC
+    V["cube/validator.py\nchecks color counts,\norientation parity,\npermutation parity"]
+    FS --> V
+```
+
+**Why 3D rotation matrices instead of hand-written facelet-index tables:** early in building this, hand-derived index cycles produced a physically impossible state (two opposite-face colors on one corner) — a real bug caught during development. Switching to literal 3D piece rotation makes an impossible state structurally unreachable: every move is a genuine rigid rotation of a subset of pieces, so correctness follows from geometry instead of careful bookkeeping.
+
+Everything downstream (corner/edge facelet-index tables, cubie-level move definitions) is then *derived* from this verified engine rather than transcribed from memory, and cross-checked against it in `test_engine.py`:
+
+- Round trips (facelet ⇄ cubie ⇄ facelet) on hundreds of random scrambles
+- Group identities: `R⁴ = identity` for all 6 faces, `move` then `move'` = identity, `move move = move2`
+- 300-move-long random walks checked step-by-step against independent move-table computation
+- 200 inverse checks (`multiply(c, inverse(c))` solved, both directions)
+
+---
+
+## The three solving subagents
+
+| | Kociemba two-phase | Layer-by-layer | CFOP-lite |
+|---|---|---|---|
+| **Style** | Optimal-ish algorithmic | Human beginner method | Speedcubing-style |
+| **Self-contained?** | ✅ Yes, fully | ⚠️ Cross + first-layer corners only | ⚠️ Cross + F2L only |
+| **Typical length** | ~20-26 moves | ~30-45 moves | ~40-55 moves |
+| **Typical time** | < 1s | 1-10s | 1-3s |
+| **Best for** | "Just solve it" default | Watching a clear stage-by-stage story | Watching genuine F2L pair insertion |
+
+### 1. Kociemba two-phase (`backend/solvers/kociemba/`)
+
+A from-scratch implementation of Herbert Kociemba's two-phase algorithm.
+
+```mermaid
+flowchart TB
+    S0[Scrambled cube] --> P1
+    subgraph P1["Phase 1 — IDA* search, all 18 moves"]
+        direction TB
+        C1["Coordinates: corner twist,\nedge flip, UD-slice position"]
+        C2["Admissible heuristic:\nBFS pruning tables\n(twist⊗slice, flip⊗slice)"]
+        C1 --> C2
+    end
+    P1 -->|"cube reduced into\n⟨U,D,R2,L2,F2,B2⟩ subgroup"| P2
+    subgraph P2["Phase 2 — IDA* search, 10 moves"]
+        direction TB
+        C3["Coordinates: corner perm,\nUD-edge perm, slice-sorted perm"]
+        C4["Admissible heuristic:\nBFS pruning tables\n(corner⊗slice, udedge⊗slice)"]
+        C3 --> C4
+    end
+    P2 --> S1[Solved]
+```
+
+All move tables and pruning tables are generated once via BFS and cached to disk (`_cache/*.pkl`) — a one-time ~25-30s cost, then near-instant.
+
+### 2. Layer-by-layer (`backend/solvers/layer_by_layer.py`)
+
+Mimics a human beginner: places the cross, then the first-layer corners, each via genuine from-scratch search — full-cube IDA*, guided by an *exact* pattern-database heuristic (built via BFS) for just the pieces that stage cares about, plus the previous stage's own PDB distance folded in so the search doesn't wander off and re-break what's already placed.
+
+```mermaid
+flowchart LR
+    A[Scrambled] --> B["Stage 1: Cross\n(4 D-layer edges)\ncustom PDB + IDA*"]
+    B --> C["Stage 2: First-layer corners\n(4 D-layer corners)\ncustom PDB + IDA*,\nprotects cross"]
+    C --> D["Stage 3: Finish\n(F2L + OLL + PLL)\nvia two-phase solver"]
+    D --> E[Solved]
+```
+
+Each of the two custom stages has a ~6-second time budget with a graceful fallback (finish the rest via the two-phase solver) rather than risking a hang on a hard scramble — see [Design decisions](#design-decisions--honest-tradeoffs).
+
+### 3. CFOP-lite (`backend/solvers/cfop_lite.py`)
+
+Structurally different from layer-by-layer: instead of placing all 4 first-layer corners together and then all 4 second-layer edges together, this solves F2L **one slot at a time**, each slot pairing a corner with its matching edge and inserting them together — the actual defining idea of real F2L.
+
+```mermaid
+flowchart LR
+    A[Scrambled] --> B["Cross\ncustom PDB + IDA*"]
+    B --> C["F2L slot 1\n(FR / DFR pair)"]
+    C --> D["F2L slot 2\n(FL / DLF pair)"]
+    D --> E["F2L slot 3\n(BL / DBL pair)"]
+    E --> F["F2L slot 4\n(BR / DRB pair)"]
+    F --> G["Finish: OLL + PLL\nvia two-phase solver"]
+    G --> H[Solved]
+```
+
+Each F2L-pair pattern database is tiny (corner × edge, one of each = 576 states), so this search is fast and reliable — it doesn't need the fallback path layer-by-layer sometimes does.
+
+---
+
+## Tool layer
+
+`backend/tools.py` wraps the cube engine and all three solvers as small, **stateless** functions — each takes a facelet state string (plus whatever else it needs) and returns a plain dict. This is what makes them safe to expose to an LLM as function-calling tools: no hidden state, trivially testable in isolation.
+
+| Tool | Purpose |
+|---|---|
+| `scramble_cube` | Random scramble from solved |
+| `validate_cube` | Physical-reachability check |
+| `apply_moves` | Apply a move sequence |
+| `is_solved` | Solved check |
+| `optimize_moves` | Cancel/merge redundant same-face moves |
+| `solve_kociemba` / `solve_layer_by_layer` / `solve_cfop_lite` | Each subagent's entry point |
+| `compare_algorithms` | Run all three, report length + time |
+| `moves_to_animation_frames` | Per-move 3D piece snapshots for the UI |
+| `get_pieces_snapshot` | Current 3D layout for rendering |
+
+---
+
+## The orchestrator agent
+
+`backend/agent/orchestrator.py` never computes cube moves itself. It only decides which subagent to call and narrates the process.
+
+```mermaid
+flowchart TD
+    Start([Solve request]) --> Explicit{Explicit\npreference\ngiven?}
+    Explicit -->|yes| Use[Use it directly]
+    Explicit -->|no| LLMCheck{Router LLM\nconfigured &\nreachable?}
+    LLMCheck -->|yes| Ask["Ask LLM:\nkociemba / layer_by_layer\n/ cfop_lite / compare"]
+    LLMCheck -->|no| Rule["Rule-based fallback:\n'learn/teach' → layer_by_layer\n'compare' → compare\n'cfop' → cfop_lite\notherwise → kociemba"]
+    Ask --> Use
+    Rule --> Use
+    Use --> Compare{choice ==\ncompare?}
+    Compare -->|yes| RunAll["Run all 3 subagents,\npick shortest"]
+    Compare -->|no| Dispatch[Dispatch to chosen subagent]
+    RunAll --> Dispatch
+    Dispatch --> Animate[Generate animation frames]
+    Animate --> Done([Return events + moves + frames])
+```
+
+Every step along the way is logged into an `events` list (validation result, routing decision + reason, per-stage move counts, final result) — this is what streams into the UI's live "agent reasoning" panel.
+
+---
+
+## Request flow, end to end
+
+```mermaid
+sequenceDiagram
+    participant U as User (browser)
+    participant F as Frontend (React)
+    participant A as FastAPI (/api/solve)
+    participant O as Orchestrator
+    participant T as Tools
+    participant S as Chosen solver
+
+    U->>F: click "Solve with agent"
+    F->>A: POST /api/solve {state, preference}
+    A->>O: orch.solve(state, preference)
+    O->>T: validate_cube(state)
+    T-->>O: {valid: true}
+    O->>O: choose_subagent() -- LLM or rule-based
+    O->>T: solve_<algorithm>(state)
+    T->>S: solve(state)
+    S-->>T: {moves, stages}
+    T-->>O: result
+    O->>T: moves_to_animation_frames(state, moves)
+    T-->>O: frames (one 3D snapshot per move)
+    O-->>A: {events, algorithm, moves, stages, frames}
+    A-->>F: JSON response
+    F->>F: play events into agent log,\nanimate cube through frames
+    F-->>U: live 3D solve playback
+```
+
+---
+
+## API reference
+
+All endpoints are in `backend/api/server.py`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/solved_state` | The solved facelet string |
+| `GET` | `/api/algorithms` | Metadata (label, blurb, full summary) for each algorithm, powering the UI's info panel |
+| `POST` | `/api/scramble` | `{n_moves, seed}` → `{state, moves}` |
+| `POST` | `/api/validate` | `{state}` → `{valid, errors}` |
+| `POST` | `/api/apply_move` | `{state, move}` → `{state}` |
+| `GET` | `/api/pieces?state=...` | 3D piece snapshot for rendering |
+| `POST` | `/api/solve` | `{state, preference?, user_text?}` → full agent result |
+
+---
+
+## Frontend: 3D rendering & animation sync
+
+The trickiest part of the UI is keeping 50+ move animated solves from drifting out of sync with the backend's authoritative cube state. The fix: **the exact same rotation math lives in both places.**
+
+```mermaid
+flowchart LR
+    subgraph Backend
+        BP["cube/facelet.py\n_rotate(pos, axis, angle)"]
+    end
+    subgraph Frontend
+        FP["lib/cubeMath.js\nrotatePos(pos, axis, angle)"]
+    end
+    BP -. "identical formulas,\nkept in lockstep" .- FP
+```
+
+`Cube3D.jsx` tracks all 26 cubies (20 moving pieces from the backend's `pieces_snapshot`, plus 6 static face centers and a solid inner core added purely for rendering — see below) as individual Three.js objects. For each move: select the pieces in that layer, reparent them into a temporary pivot group, animate the pivot's rotation over ~200-260ms, then **snap to an exactly-computed final transform** (using the same integer rotation formulas as the backend) rather than trusting accumulated floating-point rotation — this is what prevents visible drift over a long solve.
+
+The 6 face centers and the solid core box are frontend-only additions (the backend's piece data only includes the 20 pieces that actually move, since centers never change slot) — without them, gaps between cubies revealed the hollow scene background at certain viewing angles.
+
+---
+
+## Project structure
+
+```
+rubiks-agentic-solver/
+├── backend/
+│   ├── cube/
+│   │   ├── facelet.py        # 3D-rotation-based cube model, scrambler
+│   │   ├── cubie.py          # corner/edge permutation + orientation
+│   │   └── validator.py      # physical-reachability checks
+│   ├── solvers/
+│   │   ├── kociemba/
+│   │   │   ├── coords.py     # coordinate representations
+│   │   │   ├── movetables.py # precomputed move tables (cached)
+│   │   │   ├── pruning.py    # BFS pruning tables (cached)
+│   │   │   └── solver.py     # two-phase IDA* search
+│   │   ├── subsetcoords.py   # generic k-permutation + PDB utilities
+│   │   ├── layer_by_layer.py
+│   │   └── cfop_lite.py
+│   ├── agent/
+│   │   ├── llm_client.py     # Ollama/OpenAI-compatible router client
+│   │   └── orchestrator.py   # subagent routing + narration
+│   ├── api/
+│   │   └── server.py         # FastAPI endpoints
+│   ├── tools.py               # stateless tool layer
+│   ├── test_engine.py         # full correctness suite
+│   └── requirements.txt
+└── frontend/
+    └── src/
+        ├── components/
+        │   ├── Cube3D.jsx     # Three.js scene + move animation
+        │   ├── ControlPanel.jsx
+        │   └── AgentLog.jsx
+        ├── lib/
+        │   ├── api.js
+        │   └── cubeMath.js    # rotation math mirrored from backend
+        └── App.jsx
+```
+
+---
+
+## Design decisions & honest tradeoffs
+
+This project is documented the way it was actually built, including the parts that didn't go as first planned:
+
+1. **3D rotation matrices over hand-written facelet tables.** An early attempt at hand-typed move-index cycles produced a physically impossible cube state. Rebuilding on real 3D rotation simulation made that entire bug class structurally unreachable.
+
+2. **Layer-by-layer and CFOP-lite hand off to Kociemba for their final stage(s).** A fully from-scratch search for F2L-and-beyond, protecting all earlier progress, occasionally took 30-100+ seconds or risked hanging on hard scrambles. Rather than ship something slow or flaky, both subagents do genuine custom search for their signature/pedagogically-interesting stages, then call the already-verified two-phase solver to finish — labeled honestly in the returned stage list (e.g. `"second_layer_and_last_layer"`) rather than hidden. CFOP-lite's F2L search is the exception: its per-slot pattern databases are small enough that it never needs to fall back.
+
+3. **A hard per-stage time budget with graceful fallback**, rather than an unbounded search, for layer-by-layer's custom stages — a rare hard scramble degrades to "finish via two-phase solver" instead of hanging the request.
+
+4. **The router LLM is genuinely optional.** The whole system works with zero LLM configured, using a small rule-based policy, specifically so the project is testable immediately without any model setup.
+
+5. **Manual "shuffling" uses move buttons, not click-and-drag on the cube faces** — a deliberate scope cut given the complexity of reliable 3D drag-to-turn interaction, not an oversight.
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Cube engine & solvers | Python 3.10+, pure standard library (no external cube libraries) |
+| API | FastAPI + Uvicorn |
+| Router LLM (optional) | Any OpenAI-compatible endpoint — tested against Ollama |
+| Frontend | React 18 + Vite |
+| 3D rendering | Three.js (raw, via `OrbitControls`) |
+| Styling | Hand-written CSS, Space Grotesk + JetBrains Mono |
+
+---
+
+## Possible next steps
+
+- Build a genuine from-scratch F2L search for layer-by-layer, reusing the pair-PDB technique that already works well in CFOP-lite, removing its dependency on the Kociemba fallback
+- A genuine from-scratch last-layer (OLL/PLL) search or classic case-based 2-look algorithm table, so *no* subagent needs to call another to finish
+- Real click-and-drag face turning in the 3D view
+- Streaming (SSE/WebSocket) agent events instead of a single batched response, for very long solves

@@ -1,0 +1,55 @@
+:root {
+  --bg: #14161b;
+  --panel: #1b1e25;
+  --panel-raised: #21242c;
+  --line: #2c303a;
+  --text: #e8eaef;
+  --text-dim: #8b909c;
+  --cyan: #7dd3fc;
+  --cyan-dim: #2b4a56;
+  --amber: #ffb454;
+  --green: #4ade80;
+  --red: #f87171;
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-display);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+}
+
+button:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--cyan-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
