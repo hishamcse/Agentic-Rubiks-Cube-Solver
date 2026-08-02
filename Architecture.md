@@ -199,26 +199,42 @@ Each F2L-pair pattern database is tiny (corner × edge, one of each = 576 states
 
 ## The orchestrator agent
 
-`backend/agent/orchestrator.py` never computes cube moves itself. It only decides which subagent to call and narrates the process.
+`backend/agent/graph.py` implements the orchestrator as an actual **LangGraph `StateGraph`** — not just a diagram of one. It never computes cube moves itself; every node either routes, dispatches to a subagent's tool, or prepares the animation.
 
 ```mermaid
 flowchart TD
-    Start([Solve request]) --> Explicit{Explicit\npreference\ngiven?}
-    Explicit -->|yes| Use[Use it directly]
-    Explicit -->|no| LLMCheck{Router LLM\nconfigured &\nreachable?}
-    LLMCheck -->|yes| Ask["Ask LLM:\nkociemba / layer_by_layer\n/ cfop_lite / compare"]
-    LLMCheck -->|no| Rule["Rule-based fallback:\n'learn/teach' → layer_by_layer\n'compare' → compare\n'cfop' → cfop_lite\notherwise → kociemba"]
-    Ask --> Use
-    Rule --> Use
-    Use --> Compare{choice ==\ncompare?}
-    Compare -->|yes| RunAll["Run all 3 subagents,\npick shortest"]
-    Compare -->|no| Dispatch[Dispatch to chosen subagent]
-    RunAll --> Dispatch
-    Dispatch --> Animate[Generate animation frames]
-    Animate --> Done([Return events + moves + frames])
+    START([START]) --> validate
+    validate -->|invalid| END1([END])
+    validate -->|valid| check_solved
+    check_solved -->|already solved| END2([END])
+    check_solved -->|needs solve| route
+
+    route -->|kociemba| kociemba
+    route -->|layer_by_layer| layer_by_layer
+    route -->|cfop_lite| cfop_lite
+    route -->|compare| compare
+
+    compare -.re-routes to shortest.-> kociemba
+    compare -.-> layer_by_layer
+    compare -.-> cfop_lite
+
+    kociemba --> animate
+    layer_by_layer --> animate
+    cfop_lite --> animate
+    animate --> END3([END])
 ```
 
-Every step along the way is logged into an `events` list (validation result, routing decision + reason, per-stage move counts, final result) — this is what streams into the UI's live "agent reasoning" panel.
+This is the real graph — generated straight from the compiled LangGraph object via `graph.get_graph().draw_mermaid()`, not hand-drawn.
+
+**`route`** is a supervisor-style node with a small-LLM decision path and a rule-based fallback, same policy as before but now expressed as a graph node + conditional edge instead of an if/elif chain:
+
+1. **Explicit preference** (from the UI's mode selector) → used directly, no LLM involved.
+2. **Router LLM configured & reachable** → `langchain_openai.ChatOpenAI` (pointed at any OpenAI-compatible endpoint, Ollama by default) called with **`.with_structured_output()`** against a small Pydantic schema (`SubagentChoice`, a `Literal["kociemba","layer_by_layer","cfop_lite","compare"]` field) — so the LLM's output is constrained to a closed set of valid graph edges by construction, not parsed from free text.
+3. **Neither available** → rule-based keyword policy (`"learn"/"teach"` → `layer_by_layer`, `"compare"` → `compare`, `"cfop"` → `cfop_lite`, else → `kociemba`).
+
+**`compare`** is a second supervisor node: it runs all three subagents' tools, picks whichever produced the shortest solution, and re-enters the *same* conditional-edge function (`_route_to_worker`) that `route` uses — so there's only one place that maps a choice string to a worker node.
+
+Every node returns a partial state update; `events` is accumulated additively across the whole run (each node appends its own log lines), which is exactly what streams into the UI's live "agent reasoning" panel. `backend/agent/orchestrator.py` is now a thin wrapper: it builds the initial state, calls `graph.get_graph().invoke(...)`, and translates the final state back into the same plain-dict shape the API and frontend already expected — so nothing outside `agent/` needed to change for this rewrite.
 
 ---
 
@@ -229,22 +245,27 @@ sequenceDiagram
     participant U as User (browser)
     participant F as Frontend (React)
     participant A as FastAPI (/api/solve)
-    participant O as Orchestrator
+    participant O as orchestrator.solve()
+    participant G as LangGraph (graph.invoke)
     participant T as Tools
     participant S as Chosen solver
 
     U->>F: click "Solve with agent"
     F->>A: POST /api/solve {state, preference}
     A->>O: orch.solve(state, preference)
-    O->>T: validate_cube(state)
-    T-->>O: {valid: true}
-    O->>O: choose_subagent() -- LLM or rule-based
-    O->>T: solve_<algorithm>(state)
+    O->>G: graph.invoke(initial_state)
+    G->>T: validate_cube(state)  [validate node]
+    T-->>G: {valid: true}
+    G->>T: is_solved(state)  [check_solved node]
+    T-->>G: {solved: false}
+    G->>G: route node -- LLM (structured output) or rule-based
+    G->>T: solve_<algorithm>(state)  [worker node]
     T->>S: solve(state)
     S-->>T: {moves, stages}
-    T-->>O: result
-    O->>T: moves_to_animation_frames(state, moves)
-    T-->>O: frames (one 3D snapshot per move)
+    T-->>G: result
+    G->>T: apply_moves + is_solved + moves_to_animation_frames  [animate node]
+    T-->>G: frames (one 3D snapshot per move)
+    G-->>O: final graph state
     O-->>A: {events, algorithm, moves, stages, frames}
     A-->>F: JSON response
     F->>F: play events into agent log,\nanimate cube through frames
@@ -309,8 +330,9 @@ rubiks-agentic-solver/
 │   │   ├── layer_by_layer.py
 │   │   └── cfop_lite.py
 │   ├── agent/
-│   │   ├── llm_client.py     # Ollama/OpenAI-compatible router client
-│   │   └── orchestrator.py   # subagent routing + narration
+│   │   ├── llm_client.py     # ChatOpenAI (Ollama-compatible) router LLM client
+│   │   ├── graph.py           # LangGraph StateGraph: nodes, edges, routing
+│   │   └── orchestrator.py    # thin wrapper: invoke() + translate to API shape
 │   ├── api/
 │   │   └── server.py         # FastAPI endpoints
 │   ├── tools.py               # stateless tool layer
@@ -344,6 +366,8 @@ This project is documented the way it was actually built, including the parts th
 
 5. **Manual "shuffling" uses move buttons, not click-and-drag on the cube faces** — a deliberate scope cut given the complexity of reliable 3D drag-to-turn interaction, not an oversight.
 
+6. **The orchestrator is a LangGraph `StateGraph`, not a hand-rolled if/elif router.** This was a deliberate rewrite (the routing logic itself didn't need to change) to make the "LLM decides, tools/solvers execute" boundary an explicit, inspectable graph structure — `route` and `compare` are the only nodes that ever make a decision; every other node is a deterministic function over shared state. `agent/orchestrator.py` stayed as a one-function wrapper so nothing outside `agent/` needed to change.
+
 ---
 
 ## Tech stack
@@ -351,8 +375,9 @@ This project is documented the way it was actually built, including the parts th
 | Layer | Technology |
 |---|---|
 | Cube engine & solvers | Python 3.10+, pure standard library (no external cube libraries) |
+| Agent orchestration | **LangGraph** (`StateGraph`) |
+| Router LLM (optional) | **LangChain** (`langchain_openai.ChatOpenAI`) against any OpenAI-compatible endpoint — tested against Ollama |
 | API | FastAPI + Uvicorn |
-| Router LLM (optional) | Any OpenAI-compatible endpoint — tested against Ollama |
 | Frontend | React 18 + Vite |
 | 3D rendering | Three.js (raw, via `OrbitControls`) |
 | Styling | Hand-written CSS, Space Grotesk + JetBrains Mono |
@@ -365,3 +390,5 @@ This project is documented the way it was actually built, including the parts th
 - A genuine from-scratch last-layer (OLL/PLL) search or classic case-based 2-look algorithm table, so *no* subagent needs to call another to finish
 - Real click-and-drag face turning in the 3D view
 - Streaming (SSE/WebSocket) agent events instead of a single batched response, for very long solves
+- Add a LangGraph checkpointer (e.g. `MemorySaver`, or a persistent store) if this ever grows into a multi-turn conversational agent rather than one-shot solves — the graph is already structured to make that a small addition, not a rewrite
+- Turn each subagent node into a small `create_react_agent` sub-graph over its own tool subset, if per-subagent LLM reasoning (beyond routing) is ever wanted

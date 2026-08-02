@@ -141,6 +141,30 @@ def test_cfop_lite():
           f"avg time={sum(times)/len(times):.2f}s max time={max(times):.2f}s")
 
 
+def test_agent_graph():
+    section("LangGraph orchestrator")
+    from agent import orchestrator as orch
+
+    state, _ = fl.scramble(20, seed=999)
+    r = orch.solve(state, preference="kociemba")
+    assert r["algorithm"] == "kociemba" and r["solved"]
+    assert fl.is_solved(fl.apply_moves(state, r["moves"]))
+
+    r2 = orch.solve(state, user_text="I want to learn step by step")
+    assert r2["algorithm"] == "layer_by_layer"
+
+    r3 = orch.solve(fl.SOLVED)
+    assert r3["moves"] == [] and r3["solved"]
+
+    bad = list(fl.SOLVED)
+    bad[1], bad[46] = bad[46], bad[1]
+    r4 = orch.solve("".join(bad))
+    assert "error" in r4
+
+    print("OK: routing (explicit/rule-based), already-solved, and invalid-state paths "
+          "all correct through the compiled graph")
+
+
 if __name__ == "__main__":
     test_facelet_engine()
     test_cubie_engine()
@@ -149,4 +173,5 @@ if __name__ == "__main__":
     test_solver()
     test_layer_by_layer()
     test_cfop_lite()
+    test_agent_graph()
     print("\nALL TESTS PASSED")
