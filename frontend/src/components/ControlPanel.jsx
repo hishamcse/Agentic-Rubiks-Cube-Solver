@@ -20,6 +20,17 @@ const MODE_COLORS = {
   compare: "#c084fc",
 };
 
+// Matches lib/cubeMath.js FACE_COLORS -- ties each move-button group's
+// accent to that face's actual sticker color on the 3D cube.
+const FACE_COLORS = {
+  U: "#f2f2f2",
+  D: "#ffd500",
+  L: "#ff6b00",
+  R: "#e3241a",
+  F: "#00a651",
+  B: "#0051ba",
+};
+
 // Used only until the real /api/algorithms metadata loads, so the UI
 // never renders empty.
 const FALLBACK_MODES = [
@@ -58,18 +69,22 @@ export default function ControlPanel({
         <p className="hint">Or turn faces by hand:</p>
         <div className="move-grid">
           {FACES.map((f) => (
-            <div key={f} className="move-group">
-              <span className="move-face">{f}</span>
-              {SUFFIXES.map((s) => (
-                <button
-                  key={s}
-                  className="btn btn-move"
-                  disabled={busy}
-                  onClick={() => onManualMove(f + s)}
-                >
-                  {f + s}
-                </button>
-              ))}
+            <div key={f} className="move-group" style={{ "--face-color": FACE_COLORS[f] }}>
+              <div className="move-group-head">
+                <span className="move-face-badge">{f}</span>
+              </div>
+              <div className="move-buttons-row">
+                {SUFFIXES.map((s) => (
+                  <button
+                    key={s}
+                    className="btn btn-move"
+                    disabled={busy}
+                    onClick={() => onManualMove(f + s)}
+                  >
+                    {f + s}
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
         </div>
