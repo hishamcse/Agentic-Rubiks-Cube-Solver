@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { SlidersHorizontal, BrainCircuit } from "lucide-react";
 import Cube3D from "./components/Cube3D.jsx";
 import ControlPanel from "./components/ControlPanel.jsx";
 import AgentLog from "./components/AgentLog.jsx";
@@ -21,9 +22,11 @@ export default function App() {
   const [mode, setMode] = useState("kociemba");
   const [busy, setBusy] = useState(false);
   const [events, setEvents] = useState([]);
+  const [resultAlgorithm, setResultAlgorithm] = useState(null);
   const [currentMoveIndex, setCurrentMoveIndex] = useState(-1);
   const [totalMoves, setTotalMoves] = useState(0);
   const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState("controls");
 
   useEffect(() => {
     (async () => {
@@ -51,6 +54,7 @@ export default function App() {
     setError(null);
     setBusy(true);
     setEvents([]);
+    setResultAlgorithm(null);
     setCurrentMoveIndex(-1);
     setTotalMoves(0);
     try {
@@ -85,6 +89,7 @@ export default function App() {
     cubeRef.current.reset(initialPieces);
     setState(solvedState);
     setEvents([]);
+    setResultAlgorithm(null);
     setCurrentMoveIndex(-1);
     setTotalMoves(0);
   }
@@ -93,12 +98,15 @@ export default function App() {
     setError(null);
     setBusy(true);
     setEvents([]);
+    setResultAlgorithm(null);
     setCurrentMoveIndex(-1);
     setTotalMoves(0);
+    setActiveTab("agent"); // the whole point of this tab existing
     try {
       const preference = mode === "kociemba" ? null : mode; // let default routing show off too
       const result = await api.solve(state, preference, MODE_TO_TEXT[mode]);
       setEvents(result.events || []);
+      setResultAlgorithm(result.algorithm || null);
       const moves = result.moves || [];
       setTotalMoves(moves.length);
       if (moves.length > 0) {
@@ -131,18 +139,47 @@ export default function App() {
           {initialPieces && <Cube3D ref={cubeRef} pieces={initialPieces} />}
         </div>
         <aside className="sidebar">
-          <ControlPanel
-            mode={mode}
-            setMode={setMode}
-            busy={busy || !state}
-            solved={solved}
-            algorithms={algorithms}
-            onScramble={handleScramble}
-            onManualMove={handleManualMove}
-            onSolve={handleSolve}
-            onReset={handleReset}
-          />
-          <AgentLog events={events} currentMoveIndex={currentMoveIndex} totalMoves={totalMoves} />
+          <div className="tab-bar">
+            <button
+              className={"tab-btn" + (activeTab === "controls" ? " active" : "")}
+              onClick={() => setActiveTab("controls")}
+            >
+              <SlidersHorizontal size={15} strokeWidth={2} />
+              Controls
+            </button>
+            <button
+              className={"tab-btn" + (activeTab === "agent" ? " active" : "")}
+              onClick={() => setActiveTab("agent")}
+            >
+              <BrainCircuit size={15} strokeWidth={2} />
+              Agent
+              {busy && <span className="tab-live-dot" />}
+            </button>
+          </div>
+
+          <div className="tab-body" hidden={activeTab !== "controls"}>
+            <ControlPanel
+              mode={mode}
+              setMode={setMode}
+              busy={busy || !state}
+              solved={solved}
+              algorithms={algorithms}
+              onScramble={handleScramble}
+              onManualMove={handleManualMove}
+              onSolve={handleSolve}
+              onReset={handleReset}
+            />
+          </div>
+
+          <div className="tab-body tab-body-agent" hidden={activeTab !== "agent"}>
+            <AgentLog
+              events={events}
+              busy={busy}
+              algorithm={resultAlgorithm}
+              currentMoveIndex={currentMoveIndex}
+              totalMoves={totalMoves}
+            />
+          </div>
         </aside>
       </main>
     </div>

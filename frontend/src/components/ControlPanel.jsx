@@ -1,11 +1,27 @@
 import React, { useState } from "react";
+import {
+  Shuffle, RotateCcw, Wand2, Info, Zap, GraduationCap, Layers3, Scale, X,
+} from "lucide-react";
 
 const FACES = ["U", "D", "L", "R", "F", "B"];
 const SUFFIXES = ["", "2", "'"];
 
-// Used only if the backend hasn't responded yet -- overwritten by the
-// real /api/algorithms metadata as soon as it loads, so the summaries
-// shown always reflect what the backend actually does.
+const MODE_ICONS = {
+  kociemba: Zap,
+  layer_by_layer: GraduationCap,
+  cfop_lite: Layers3,
+  compare: Scale,
+};
+
+const MODE_COLORS = {
+  kociemba: "#7dd3fc",
+  layer_by_layer: "#ffb454",
+  cfop_lite: "#4ade80",
+  compare: "#c084fc",
+};
+
+// Used only until the real /api/algorithms metadata loads, so the UI
+// never renders empty.
 const FALLBACK_MODES = [
   { value: "kociemba", label: "Fast (two-phase)", blurb: "near-optimal, ~20-26 moves" },
   { value: "layer_by_layer", label: "Learn (beginner method)", blurb: "cross \u2192 first layer \u2192 finish" },
@@ -30,13 +46,13 @@ export default function ControlPanel({
   return (
     <div className="panel">
       <section>
-        <h2>Scramble</h2>
+        <h2><Shuffle size={13} strokeWidth={2.3} /> Scramble</h2>
         <div className="row">
           <button className="btn" disabled={busy} onClick={() => onScramble(20)}>
-            Random scramble
+            <Shuffle size={14} strokeWidth={2.2} /> Random scramble
           </button>
           <button className="btn btn-ghost" disabled={busy} onClick={onReset}>
-            Reset to solved
+            <RotateCcw size={14} strokeWidth={2.2} /> Reset
           </button>
         </div>
         <p className="hint">Or turn faces by hand:</p>
@@ -60,12 +76,18 @@ export default function ControlPanel({
       </section>
 
       <section>
-        <h2>Solve</h2>
+        <h2><Wand2 size={13} strokeWidth={2.3} /> Solve</h2>
         <div className="mode-list">
           {modes.map((m) => {
             const isExpanded = expanded === m.value;
+            const Icon = MODE_ICONS[m.value] || Zap;
+            const color = MODE_COLORS[m.value] || "#7dd3fc";
             return (
-              <div key={m.value} className={"mode-option" + (mode === m.value ? " active" : "")}>
+              <div
+                key={m.value}
+                className={"mode-option" + (mode === m.value ? " active" : "")}
+                style={{ "--accent": color }}
+              >
                 <label className="mode-option-main">
                   <input
                     type="radio"
@@ -74,6 +96,9 @@ export default function ControlPanel({
                     checked={mode === m.value}
                     onChange={() => setMode(m.value)}
                   />
+                  <div className="mode-icon" style={{ color }}>
+                    <Icon size={16} strokeWidth={2.1} />
+                  </div>
                   <div className="mode-text">
                     <div className="mode-label">{m.label}</div>
                     <div className="mode-desc">{m.blurb}</div>
@@ -88,7 +113,7 @@ export default function ControlPanel({
                         setExpanded(isExpanded ? null : m.value);
                       }}
                     >
-                      {isExpanded ? "\u2212" : "i"}
+                      {isExpanded ? <X size={12} /> : <Info size={12} />}
                     </button>
                   )}
                 </label>
@@ -108,6 +133,7 @@ export default function ControlPanel({
           })}
         </div>
         <button className="btn btn-primary" disabled={busy || solved} onClick={onSolve}>
+          <Wand2 size={15} strokeWidth={2.2} />
           {busy ? "Solving\u2026" : "Solve with agent"}
         </button>
         {solved && <p className="hint solved-hint">Cube is solved.</p>}

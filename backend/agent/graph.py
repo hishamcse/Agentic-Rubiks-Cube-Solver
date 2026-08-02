@@ -146,8 +146,8 @@ class AgentState(TypedDict, total=False):
     solved: bool
 
 
-def _log(state: AgentState, text: str, **extra) -> list[dict]:
-    return state.get("events", []) + [{"type": "agent_thought", "text": text, **extra}]
+def _log(state: AgentState, text: str, phase: str, **extra) -> list[dict]:
+    return state.get("events", []) + [{"type": "agent_thought", "text": text, "phase": phase, **extra}]
 
 
 # --------------------------------------------------------------------------
@@ -221,7 +221,7 @@ def validate_node(state: AgentState) -> dict:
     return {
         "valid": result["valid"],
         "validation_errors": result["errors"],
-        "events": _log(state, text, tool="validate_cube"),
+        "events": _log(state, text, "validate", tool="validate_cube"),
     }
 
 
@@ -235,7 +235,7 @@ def check_solved_node(state: AgentState) -> dict:
         "moves": [],
         "stages": [],
         "frames": [],
-        "events": _log(state, "Cube is already solved -- nothing to do."),
+        "events": _log(state, "Cube is already solved -- nothing to do.", "check_solved"),
     }
 
 
@@ -244,38 +244,45 @@ def route_node(state: AgentState) -> dict:
     return {
         "choice": choice,
         "route_reason": reason,
-        "events": _log(state, f"Choosing a subagent ({reason})..."),
+        "events": _log(state, f"Choosing a subagent ({reason})...", "route"),
     }
 
 
 def compare_node(state: AgentState) -> dict:
     events = _log(state, f"Running all three subagents to compare move count and time "
-                          f"({COMPARE_INFO['summary']})", tool="compare_algorithms")
+                          f"({COMPARE_INFO['summary']})", "compare", tool="compare_algorithms")
     cmp = T.call_tool("compare_algorithms", state=state["cube_state"])
     best = min(cmp["comparison"], key=lambda k: cmp["comparison"][k]["length"])
     events = events + [{
         "type": "agent_thought",
+        "phase": "compare",
         "text": f"Comparison: {cmp['comparison']}. Shortest solution comes from {best} -- using it.",
+        "comparison": cmp["comparison"],
     }]
     return {"choice": best, "events": events}
 
 
 def _solve_with(state: AgentState, choice: SolverChoice) -> dict:
     agent = SUBAGENTS[choice]
-    events = _log(state, f"Dispatching to the {agent['label']} ({agent['blurb']}).", subagent=choice)
+    events = _log(state, f"Dispatching to the {agent['label']} ({agent['blurb']}).", "solve", subagent=choice)
     result = T.call_tool(agent["tool"], state=state["cube_state"])
     stages = result.get("stages", [{"name": "solve", "moves": result["moves"]}])
     for st in stages:
         if st["moves"]:
             events = events + [{
                 "type": "agent_thought",
+                "phase": "solve",
                 "text": f"{agent['label']}: stage '{st['name']}' -- {len(st['moves'])} moves: "
                         f"{' '.join(st['moves'])}",
                 "stage": st["name"],
+                "moves": st["moves"],
+                "subagent": choice,
             }]
     events = events + [{
         "type": "agent_thought",
+        "phase": "solve",
         "text": f"Solved in {len(result['moves'])} moves. Preparing the step-by-step animation.",
+        "subagent": choice,
     }]
     return {"algorithm": choice, "moves": result["moves"], "stages": stages, "events": events}
 
@@ -298,7 +305,7 @@ def animate_node(state: AgentState) -> dict:
     solved = T.call_tool("is_solved", state=applied["state"])["solved"]
     anim = T.call_tool("moves_to_animation_frames", state=state["cube_state"], moves=moves)
     events = _log(state, "Done -- cube is solved." if solved
-                  else "Warning: cube is NOT solved after applying moves.")
+                  else "Warning: cube is NOT solved after applying moves.", "animate")
     return {"frames": anim["frames"], "solved": solved, "events": events}
 
 
