@@ -10,6 +10,9 @@ const MODE_TO_TEXT = {
   kociemba: "solve it as fast as possible",
   layer_by_layer: "I want to learn how to solve this step by step",
   cfop_lite: "solve it using cfop",
+  thistlethwaite: "solve it using the historical thistlethwaite algorithm",
+  korf: "find the optimal shortest solution",
+  genetic: "solve it using a genetic algorithm",
   compare: "compare all algorithms and use the best one",
 };
 

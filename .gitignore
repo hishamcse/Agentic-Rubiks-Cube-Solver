@@ -7,3 +7,6 @@ __pycache__
 .ruff_cache
 .vscode
 node_modules
+backend/solvers/korf/_cache/*
+backend/solvers/kociemba/_cache/*
+backend/solvers/thistlethwaite/_cache/*

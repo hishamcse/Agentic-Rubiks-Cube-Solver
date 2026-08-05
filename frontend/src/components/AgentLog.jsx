@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import {
   ShieldCheck, GitBranch, Scale, Cpu, Sparkles, Loader2,
   Zap, GraduationCap, Layers3, CircleDot, ChevronRight,
+  History, Target, Dna,
 } from "lucide-react";
 
 const PHASES = [
@@ -15,6 +16,9 @@ const SUBAGENT_META = {
   kociemba: { label: "KOCIEMBA", color: "#7dd3fc", Icon: Zap },
   layer_by_layer: { label: "LAYER-BY-LAYER", color: "#ffb454", Icon: GraduationCap },
   cfop_lite: { label: "CFOP-LITE", color: "#4ade80", Icon: Layers3 },
+  thistlethwaite: { label: "THISTLETHWAITE", color: "#a78bfa", Icon: History },
+  korf: { label: "KORF", color: "#fb7185", Icon: Target },
+  genetic: { label: "GENETIC", color: "#2dd4bf", Icon: Dna },
 };
 
 const PHASE_META = {

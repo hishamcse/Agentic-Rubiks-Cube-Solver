@@ -14,6 +14,9 @@ from cube import validator as val
 from solvers.kociemba import solver as kociemba_solver
 from solvers import layer_by_layer
 from solvers import cfop_lite
+from solvers.thistlethwaite import solver as thistlethwaite_solver
+from solvers.korf import solver as korf_solver
+from solvers.genetic import solver as genetic_solver
 
 
 def _scramble_cube(n_moves: int = 20, seed: int | None = None) -> dict:
@@ -58,6 +61,27 @@ def _solve_cfop_lite(state: str) -> dict:
     return result
 
 
+def _solve_thistlethwaite(state: str) -> dict:
+    result = thistlethwaite_solver.solve(state)
+    result["algorithm"] = "thistlethwaite"
+    result["length"] = len(result["moves"])
+    return result
+
+
+def _solve_korf(state: str) -> dict:
+    result = korf_solver.solve(state)
+    result["algorithm"] = "korf"
+    result["length"] = len(result["moves"])
+    return result
+
+
+def _solve_genetic(state: str) -> dict:
+    result = genetic_solver.solve(state)
+    result["algorithm"] = "genetic"
+    result["length"] = len(result["moves"])
+    return result
+
+
 def _moves_to_animation_frames(state: str, moves) -> dict:
     """Turn a move list into a list of {move, pieces} snapshots -- one per
     move, for the 3D UI to animate through."""
@@ -76,13 +100,16 @@ def _get_pieces_snapshot(state: str) -> dict:
 
 
 def _compare_algorithms(state: str) -> dict:
-    """Run all three solvers on the same scramble and report move counts
-    and timings, so the agent (or the user) can compare strategies."""
+    """Run every solver on the same scramble and report move counts and
+    timings, so the agent (or the user) can compare strategies."""
     import time
     results = {}
     for name, fn in (("kociemba", _solve_kociemba),
                       ("layer_by_layer", _solve_layer_by_layer),
-                      ("cfop_lite", _solve_cfop_lite)):
+                      ("cfop_lite", _solve_cfop_lite),
+                      ("thistlethwaite", _solve_thistlethwaite),
+                      ("korf", _solve_korf),
+                      ("genetic", _solve_genetic)):
         t0 = time.time()
         r = fn(state)
         results[name] = {"length": r["length"], "time_s": round(time.time() - t0, 3)}
@@ -156,6 +183,31 @@ TOOLS = {
                         "between the beginner method and the optimal two-phase solver.",
         "parameters": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]},
         "fn": _solve_cfop_lite,
+    },
+    "solve_thistlethwaite": {
+        "description": "Solve a cube with Thistlethwaite's nested-subgroup reduction algorithm -- "
+                        "the historical predecessor to Kociemba's. More moves than Kociemba "
+                        "(~35-45 vs ~20-26), included for comparison and its historical value.",
+        "parameters": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]},
+        "fn": _solve_thistlethwaite,
+    },
+    "solve_korf": {
+        "description": "Solve a cube with Korf's optimal IDA* algorithm -- guarantees the "
+                        "mathematically shortest possible solution when it completes within its "
+                        "time budget, at the cost of being much slower and more variable than "
+                        "every other solver here; can fall back to a near-optimal (not guaranteed "
+                        "shortest) answer on hard scrambles.",
+        "parameters": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]},
+        "fn": _solve_korf,
+    },
+    "solve_genetic": {
+        "description": "Solve a cube with a genetic/evolutionary algorithm -- no search tree at "
+                        "all, a population of move sequences evolved against Kociemba's own "
+                        "phase goals as fitness. The slowest and least predictable solver here; "
+                        "included as a genuinely different kind of algorithm to compare against "
+                        "the search-based ones, not as a fast option.",
+        "parameters": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]},
+        "fn": _solve_genetic,
     },
     "compare_algorithms": {
         "description": "Run all three solving algorithms on the same cube state and report move "

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   Shuffle, RotateCcw, Wand2, Info, Zap, GraduationCap, Layers3, Scale, X,
+  History, Target, Dna,
 } from "lucide-react";
 
 const FACES = ["U", "D", "L", "R", "F", "B"];
@@ -10,6 +11,9 @@ const MODE_ICONS = {
   kociemba: Zap,
   layer_by_layer: GraduationCap,
   cfop_lite: Layers3,
+  thistlethwaite: History,
+  korf: Target,
+  genetic: Dna,
   compare: Scale,
 };
 
@@ -17,6 +21,9 @@ const MODE_COLORS = {
   kociemba: "#7dd3fc",
   layer_by_layer: "#ffb454",
   cfop_lite: "#4ade80",
+  thistlethwaite: "#a78bfa",
+  korf: "#fb7185",
+  genetic: "#2dd4bf",
   compare: "#c084fc",
 };
 

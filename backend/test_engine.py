@@ -12,6 +12,9 @@ from solvers.kociemba import pruning as pr
 from solvers.kociemba import solver as sv
 from solvers import layer_by_layer as lbl
 from solvers import cfop_lite as cf
+from solvers.thistlethwaite import solver as tw
+from solvers.korf import solver as korf
+from solvers.genetic import solver as ga
 
 
 def section(name):
@@ -165,6 +168,60 @@ def test_agent_graph():
           "all correct through the compiled graph")
 
 
+def test_thistlethwaite():
+    section("Thistlethwaite solver")
+    lengths, times = [], []
+    for seed in range(5):
+        state, _ = fl.scramble(20, seed=seed + 400)
+        t0 = time.time()
+        result = tw.solve(state)
+        dt = time.time() - t0
+        assert fl.is_solved(fl.apply_moves(state, result["moves"])), f"wrong solution, seed {seed}"
+        lengths.append(len(result["moves"]))
+        times.append(dt)
+    print(f"OK: 5 scrambles solved. avg len={sum(lengths)/len(lengths):.1f} "
+          f"avg time={sum(times)/len(times):.2f}s max time={max(times):.2f}s")
+
+
+def test_korf():
+    section("Korf optimal solver")
+    # Deliberately short scrambles: this solver's own documented, measured
+    # characteristic is that realistic 20-move scrambles frequently exceed
+    # its time budget and fall back (see agent/subagents/korf.py) -- this
+    # test checks correctness on scrambles it can reliably solve within
+    # budget quickly, not full performance.
+    lengths, times = [], []
+    for seed in range(3):
+        state, _ = fl.scramble(8, seed=seed + 500)
+        t0 = time.time()
+        result = korf.solve(state, time_budget=20)
+        dt = time.time() - t0
+        assert fl.is_solved(fl.apply_moves(state, result["moves"])), f"wrong solution, seed {seed}"
+        lengths.append(len(result["moves"]))
+        times.append(dt)
+    print(f"OK: 3 short scrambles solved (correctness only -- see subagent metadata for "
+          f"honest performance notes on realistic scrambles). avg len={sum(lengths)/len(lengths):.1f} "
+          f"avg time={sum(times)/len(times):.2f}s")
+
+
+def test_genetic():
+    section("Genetic algorithm solver")
+    lengths, times = [], []
+    for seed in range(5):
+        state, _ = fl.scramble(20, seed=seed + 600)
+        t0 = time.time()
+        result = ga.solve(state, time_budget=30, seed=seed)
+        dt = time.time() - t0
+        assert fl.is_solved(fl.apply_moves(state, result["moves"])), f"wrong solution, seed {seed}"
+        converged = "fallback" not in result["stages"][-1]["name"]
+        lengths.append(len(result["moves"]))
+        times.append(dt)
+        if not converged:
+            print(f"  (seed {seed} used its fallback -- acceptable, still correct)")
+    print(f"OK: 5 scrambles solved correctly. avg len={sum(lengths)/len(lengths):.1f} "
+          f"avg time={sum(times)/len(times):.2f}s max time={max(times):.2f}s")
+
+
 if __name__ == "__main__":
     test_facelet_engine()
     test_cubie_engine()
@@ -173,5 +230,8 @@ if __name__ == "__main__":
     test_solver()
     test_layer_by_layer()
     test_cfop_lite()
+    test_thistlethwaite()
+    test_korf()
+    test_genetic()
     test_agent_graph()
     print("\nALL TESTS PASSED")
