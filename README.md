@@ -1,4 +1,4 @@
-# Agentic Rubik's Cube Solver
+<h2 align="center"> Agentic Rubik's Cube Solver </h2>
  
 **An AI agent that solves a Rubik's cube by orchestrating six from-scratch solving subagents implementing algorithms — not by asking an LLM to solve it directly.**
  
