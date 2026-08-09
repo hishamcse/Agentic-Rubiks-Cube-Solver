@@ -130,7 +130,7 @@ export default function App() {
           <span className="brand-mark">&#9635;</span>
           <div>
             <div className="brand-title">Agentic Rubik&rsquo;s Cube Solver</div>
-            <div className="brand-sub">small router LLM &middot; three solving subagents &middot; live 3D playback</div>
+            <div className="brand-sub">Small router LLM &middot; Six solving subagents &middot; live 3D playback</div>
           </div>
         </div>
       </header>
