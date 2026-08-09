@@ -1,6 +1,7 @@
-<h2 align="center"> Agentic Rubik's Cube Solver </h2>
+<h2 align="center"><img width="60" height="60" alt="image" src="https://github.com/user-attachments/assets/ac5178ba-06eb-4d96-a800-197b2540d8b0" /> <img width="50" height="50" alt="image" src="https://github.com/user-attachments/assets/d0770c35-7bb6-423c-995f-d01c5951093e" /> <img width="60" height="60" alt="image" src="https://github.com/user-attachments/assets/2bedc7a7-151f-49dc-abd3-c551015f9522" />
+<div>Agentic Rubik's Cube Solver</div></h2>
  
-**An AI agent that solves a Rubik's cube by orchestrating six from-scratch solving subagents implementing algorithms — not by asking an LLM to solve it directly.**
+**An AI agent that solves a Rubik's cube by orchestrating six subagents implementing 6 from-scratch solving algorithms — not by asking an LLM to solve it directly.**
  
 A small router LLM (or a rule-based fallback when none is configured) decides *which* solving subagent to dispatch to, via a real LangGraph `StateGraph`; the subagents themselves are deterministic search, group-theory reduction, or evolutionary code. The cube renders and animates live in 3D as the agent works.
 
