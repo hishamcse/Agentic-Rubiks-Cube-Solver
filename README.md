@@ -4,7 +4,8 @@
  
 A small router LLM (or a rule-based fallback when none is configured) decides *which* solving subagent to dispatch to, via a real LangGraph `StateGraph`; the subagents themselves are deterministic search, group-theory reduction, or evolutionary code. The cube renders and animates live in 3D as the agent works.
 
-**Author:** ___Syed Jarullah Hisham___ — ___SDE 2 @ IQVIA___
+https://github.com/user-attachments/assets/9798f868-c7d8-4b16-8d73-34e55fc6133a
+
 
 ---
 
