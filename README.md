@@ -599,4 +599,28 @@ cd backend && python3 test_engine.py
 - Streaming (SSE/WebSocket) agent events instead of a single batched response, for very long solves
 - A LangGraph checkpointer (e.g. `MemorySaver`) if this ever grows into a multi-turn conversational agent rather than one-shot solves
 - Roux or Petrus as further subagents (block-building methods, structurally distinct from every current subagent) if more variety is wanted
- 
+
+---
+
+## Other Related Works
+
+- https://github.com/hishamcse/agentarium-multi-framework-agents
+- https://github.com/hishamcse/Evolvarium-Advanced-Agentic-AI-Systems
+- https://github.com/hishamcse/LinkGenius-AI
+- https://github.com/hishamcse/Nexus-Agentic-OS
+- https://github.com/hishamcse/hexarena-othello-llm-DRL-agent-arena
+
+---
+
+<div align="center">
+
+**Built by [Syed Jarullah Hisham](https://github.com/hishamcse)** <br/>
+SDE 2 @ IQVIA · BE (.NET & Agentic AI)
+
+<br/>
+
+*If this helped you understand agent systems, consider starring ⭐*
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2b6cb0,50:1a2a4a,100:0a0d12&height=100&section=footer" width="100%"/>
+
+</div>
